@@ -14,4 +14,13 @@
 .cxx
 local.properties
 /artifacts/
-/app/google-services.json
+/androidApp/google-services.json
+
+.kotlin/
+**/build/
+node_modules/
+**/xcuserdata/
+/iosApp/iosApp/GoogleService-Info.plist
+/webApp/src/webMain/resources/firebase-config.js
+
+xcuserdata/

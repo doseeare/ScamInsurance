@@ -3,108 +3,168 @@
 A dark comedy about a first shift at a call centre selling impossible promises.
 Meet three people, choose your words, and see each conversation from the other side.
 
-## Playable slice
+The game is a **Compose Multiplatform** application for **Android, iOS and Web (JavaScript + WebAssembly)**.
+Its UI, navigation, ViewModels, prompts, game rules and save format are shared Kotlin code.
+The project was migrated in place using the sibling `ScamInsurance 2` template; the original repository
+and Android application ID (`kg.doseeare.si`) are preserved.
 
-- Three callers, three exchanges each, early hang-up and two shift endings.
-- Line, dossier, transcript and post-call reflection screens.
-- A one-answer knowledge check per call; scores cannot be repeatedly awarded.
-- Automatic local save after every action, restored from a validated event journal.
-- Firebase AI Logic generates short NPC replies with a bounded, single-turn context.
-- Accepted AI replies and their actual inference source are saved, so restored transcripts keep the original wording.
-- A 150-second overall timeout or failed request uses an explicitly labelled authored fallback.
-- The Offline dialog checks STABLE, PREVIEW and PREVIEW_FAST independently, shows model identifiers, offers downloads and runs a strict local-only test.
-- English interface, Jetpack Compose, Android API 26+.
+## Project layout
 
-## Firebase setup
-
-Project: `scam-insurance-game`. Android application ID: `kg.doseeare.si`.
-
-The supplied `app/google-services.json` has been validated against both IDs and is excluded from version control.
-For another checkout, download this Android app's config from Firebase Project settings and put it in `app/`.
-
-1. Enable Firebase AI Logic in the Firebase console and select the Gemini Developer API provider.
-2. Keep App Check enforcement enabled for Firebase AI Logic.
-3. Run a debug build. Find the App Check debug token in Logcat (search `DebugAppCheckProvider`).
-4. Register that installation's token in Firebase Console → App Check → Apps → Manage debug tokens.
-5. Choose a reply in the game to send a real request. The footer distinguishes `ON DEVICE`, `IN CLOUD` and `STORY FALLBACK`.
-
-Debug uses the App Check debug provider. Release uses Play Integrity, and excludes the debug provider dependency.
-Configure production App Check/Play Integrity before distributing a release. Do not publish debug tokens or debug builds.
-
-The configured cloud model is `gemini-3.5-flash-lite`, with `PREFER_ON_DEVICE`. Among ready local variants the game prefers PREVIEW_FAST, then PREVIEW, then STABLE. It warms the selected local model before its first game response.
-Preview variants require the applicable AICore developer-preview enrollment. A stable model can also be Gemini Nano 4: the connected OnePlus 13s reports STABLE / AVAILABLE / `nano-v4-fast`. Check the actual model name rather than assuming that STABLE is an older generation. Reference:
-https://firebase.google.com/docs/ai-logic/hybrid/android/configuration-options
-
-The opening lines and educational reports are authored. Subsequent NPC replies attempt AI generation.
-Gameplay outcomes and quiz scoring always belong to the game engine.
-**Client integration and compilation do not prove that project-side API setup or App Check attestation is working.**
-
-## Build and verify
-
-Use Android CLI from the `app` module directory:
-
-```sh
-cd app
-android build -- :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest :app:assembleRelease
-android run
+```text
+shared/src/
+  commonMain/kotlin/kg/doseeare/si/
+    App.kt                 # shared themed entry point
+    game/                  # scenarios, immutable state, transitions, journal, AI interfaces
+    presentation/          # GameViewModel and OfflineDiagnosticsViewModel, StateFlow
+    ui/                    # all game screens, Voyager navigation and tabs
+    di/                    # common Koin definitions
+    data/                  # portable journal/reply persistence
+    ai/                    # callback adapter for official Firebase Swift/JS SDKs
+  androidMain/             # Firebase AI Logic + Nano, SharedPreferences, Android bindings
+  iosMain/                 # ComposeUIViewController, NSUserDefaults, Swift bridge boundary
+  webMain/                 # browser bindings shared by JS and Wasm
+  jsMain/, wasmJsMain/     # small JavaScript interop implementations
+  commonTest/              # game, prompts, ViewModels, save compatibility and bridge tests
+androidApp/                # Android Application, Activity, App Check, manifest and resources
+webApp/                    # ComposeViewport entry point, HTML, Firebase JS bridge
+  src/webMain/resources/firebase-bridge.js
+  src/webMain/resources/firebase-config.example.js
+iosApp/                    # Xcode host, Firebase Swift bridge and SPM dependencies
 ```
 
-If `android` is not on PATH, use `$HOME/Library/Android/sdk/cmdline-tools/latest/bin/android`.
-The debug APK is `app/build/outputs/apk/debug/app-debug.apk` relative to the repository root.
-With an online device, run the UI test using `android build -- :app:connectedDebugAndroidTest`.
+Write screens, gameplay and presentation logic in `shared/src/commonMain`.
+Platform SDK calls belong in platform adapters. There is no second implementation of the game UI.
+`shared` is a library; `androidApp`, `webApp` and the Xcode app host the same `App()`.
 
-Render a preview through the open Android Studio project, from the repository root:
+## Architecture
+
+Koin starts once at the platform entry point. Common definitions create AndroidX multiplatform ViewModels;
+platform modules supply `GameSessionStore`, `NpcDialogueProvider` and `OfflineModelDiagnostics`.
+The game and diagnostics share one Firebase provider per platform.
+
+Voyager's root `Navigator` owns the desk and Offline routes. The desk's `TabNavigator` renders Line,
+Dossier and Report. A `ViewModelStore` registered with Voyager's `ScreenLifecycleStore` scopes each
+ViewModel to its screen on all targets. Covering a screen retains its state; popping it clears its
+ViewModels and cancels their `viewModelScope`. Android hardware Back and shared in-app Back are supported.
+
+ViewModels expose immutable `StateFlow`, observed with `collectAsStateWithLifecycle`.
+The engine decides all outcomes and scores. AI only generates bounded NPC dialogue from shared prompts.
+Accepted replies and the SDK-reported inference source are persisted. A failed request or a 150-second
+overall timeout uses an explicitly labelled authored story fallback. Restart cancels old generation and
+prevents a late response from entering the new shift.
+
+`PersistentGameSessionStore` keeps the original `journal_v1` and `lines_v1` keys and formats.
+Android still uses the `first_shift` preferences file, so an APK update retains existing progress.
+iOS uses NSUserDefaults, Web uses localStorage (memory fallback if storage is unavailable).
+Saves are local to each device; cross-device synchronization is not implemented.
+
+## Run and verify
+
+Requirements: JDK 17+ supported by the Android Gradle plugin, Android SDK 37, and network access for
+initial dependency downloads. Gradle manages the Web toolchain. iOS requires full Xcode with the iOS 26 SDK.
+
+### Android
+
+Put the existing Firebase Android configuration in `androidApp/google-services.json` (ignored by Git).
+From `androidApp`, use Android CLI:
 
 ```sh
-android studio render-compose-preview --project=ScamInsurance --output-image-file=artifacts/previews/first-call.png app/src/main/java/kg/doseeare/si/ui/GameComponents.kt FirstCallPreview
+android build -- :androidApp:assembleDebug :shared:testAndroidHostTest :androidApp:lintDebug
+android run /absolute/path/to/ScamInsurance/androidApp/build/outputs/apk/debug/androidApp-debug.apk
 ```
+
+If needed, invoke Android CLI by `$HOME/Library/Android/sdk/cmdline-tools/latest/bin/android`.
+UI tests remain in `androidApp/src/androidTest`:
+
+```sh
+android build -- :androidApp:connectedDebugAndroidTest
+```
+
+The tests use isolated Koin dependencies and in-memory saves. The test runner may reinstall the app;
+back up existing device data before connected tests. Release: `android build -- :androidApp:assembleRelease`.
+
+### Web
+
+From the repository root:
+
+```sh
+./gradlew :webApp:wasmJsBrowserDevelopmentRun
+# JavaScript alternative:
+./gradlew :webApp:jsBrowserDevelopmentRun
+# Static production distributions:
+./gradlew :webApp:wasmJsBrowserDistribution :webApp:jsBrowserDistribution
+# Shared tests on JavaScript/Node:
+./gradlew :shared:jsNodeTest
+```
+
+Open the localhost URL printed by Gradle. Production files are under
+`webApp/build/dist/wasmJs/productionExecutable` or `webApp/build/dist/js/productionExecutable`.
+Use compatible Chrome Desktop to test local Nano inference. Other browsers can play through the cloud
+when Firebase is configured, or use explicitly labelled authored replies when AI is unavailable.
+
+### iOS
+
+Open `iosApp/iosApp.xcodeproj` in Xcode. SPM resolves FirebaseAILogic, FirebaseCore and FirebaseAppCheck.
+Set your signing team in `iosApp/Configuration/Config.xcconfig`, select an iPhone or Apple Silicon simulator,
+and run the `iosApp` scheme. Xcode builds and embeds the `Shared` Kotlin framework automatically.
+
+Register the iOS app with bundle ID `kg.doseeare.si` in Firebase project `scam-insurance-game`.
+Place its `GoogleService-Info.plist` in `iosApp/iosApp/` (ignored by Git; Xcode's synchronized group includes it).
+Without the file, the game opens with authored fallback dialogue. Local Apple Foundation Models require
+iOS 26+ and enabled Apple Intelligence on compatible hardware. Older iOS uses cloud AI when configured.
+
+## Firebase AI Logic and App Check
+
+All three platforms use the **official Firebase AI Logic SDK**. The Swift SDK is integrated through SPM,
+not CocoaPods; the JS SDK is loaded lazily from the official Firebase CDN. Kotlin builds prompts and
+consumes a small JSON callback bridge, with cancellation and stale-response protection.
+
+- **Android:** `PREFER_ON_DEVICE`, cloud model `gemini-3.5-flash-lite`. Checks STABLE, PREVIEW and
+  PREVIEW_FAST independently; prefers ready PREVIEW_FAST, PREVIEW, then STABLE. The same provider
+  serializes generation, model downloads and strict local tests. The earlier OnePlus test reported
+  STABLE / AVAILABLE / `nano-v4-fast`; availability is device-specific.
+- **Web:** `PREFER_ON_DEVICE` via Firebase AI Logic and Chrome's local model, with the same cloud model.
+  Local model preparation is initiated from a player action. Diagnostics inspect browser availability;
+  actual generation and local tests always call Firebase. JS and Wasm use the same bridge.
+- **iOS:** Firebase hybrid sessions prefer `FirebaseAI.SystemLanguageModel.default` and fall back to a
+  Gemini cloud model. Each game prompt uses a fresh session. The SDK's model version determines the
+  displayed inference source; local tests reject cloud responses.
+
+### Android configuration
+
+1. Enable AI Logic in `scam-insurance-game`, with the Gemini Developer API provider.
+2. Keep App Check enforcement enabled.
+3. Run a debug build, find its App Check debug token in Logcat, and register it in Firebase Console.
+4. Release builds use Play Integrity; register the production app attestation before distribution.
+
+### Web configuration
+
+1. Register a **Web app** in the same Firebase project; Android's app ID is not a Web app ID.
+2. Copy `firebase-config.example.js` to `firebase-config.js` beside it and fill the Web app configuration.
+3. Set `SCAM_APPCHECK_SITE_KEY` to your reCAPTCHA Enterprise key for hosted builds.
+4. On localhost the bridge enables App Check debug tokens; register the token printed by Firebase.
+   Never publish a debug token. Add the hosted origin to the relevant Firebase/App Check configuration.
+
+### iOS configuration
+
+Add the iOS plist above. Debug builds use the App Check debug provider; register that installation's
+console token in Firebase. Release builds use App Attest. Apple Intelligence downloads and availability
+are managed by iOS, not by the app.
+
+The opening lines and educational reports are authored. Later NPC replies attempt AI generation.
+SDK integration and successful builds do not prove that project-side API setup, App Check or local model
+availability is configured. Web/iOS each need their own Firebase app registration and attestation.
 
 ## Offline diagnostics
 
-Open OFFLINE and inspect each variant's actual SDK status. UNAVAILABLE applies to that variant only;
-SDK_UNAVAILABLE means the Firebase on-device extension is absent, and ERROR preserves a sanitized diagnostic.
-Downloads show progress and may be cancelled. Diagnostics do not enable preview settings or accept AICore terms.
+Open OFFLINE to check the current platform's device model. Android shows all three AICore variants;
+Web/iOS show their system model. A local test uses local-only Firebase execution, checks the actual source,
+and shows the response and elapsed time. Cloud and authored replies cannot pass a local test.
+On Android, downloads report progress. On iOS, enable Apple Intelligence in system Settings to prepare the model.
 
-For an AVAILABLE variant, Test locally uses a separate Firebase model configured as ONLY_ON_DEVICE,
-warms it up, and runs a short English prompt with a 120-second initialization/generation timeout.
-A pass requires a nonempty response with `inferenceSource == ON_DEVICE`. The dialog shows the model identifier,
-reply and elapsed time. Cloud and authored fallbacks cannot pass this test. Local operations are serialized.
-Model inspection and test results are logged under the `ScamOfflineAI` tag without game prompts or credentials.
+## References
 
-## Application architecture
-
-Koin starts once from `ScamInsuranceApplication`. `MainActivity` only installs the theme and root composable.
-The module binds a single `FirebaseNpcDialogueProvider` to both `NpcDialogueProvider` and `OfflineModelDiagnostics`;
-this preserves its shared mutex and warmed-model cache. `GameSessionStore` abstracts the existing preferences store.
-The `journal_v1` and `lines_v1` formats remain compatible with earlier builds.
-
-Voyager owns navigation: `Navigator(DeskScreen)` hosts the game and Offline route; the desk uses a `TabNavigator`
-with Line, Dossier and Report tabs rendered through `CurrentTab`. Tabs share the desk's AndroidX `GameViewModel`.
-The Offline route has its own `OfflineDiagnosticsViewModel`. Both are created with Koin `viewModel` definitions
-and `koinViewModel()` using Voyager's screen ViewModelStoreOwner; ViewModels are not singleton bindings.
-
-ViewModels expose immutable `StateFlow` UI states, observed with `collectAsStateWithLifecycle`.
-Generation and diagnostic operations live in `viewModelScope`, survive configuration changes, and are cancelled
-when their screen owner is disposed. Restart cancels the previous generation and prevents stale replies from
-being saved into the new shift. Compose owns rendering, scroll state and Voyager navigation effects only.
-
-The device UI tests use an isolated Koin container and an in-memory session store. The Gradle test runner may
-reinstall the app, so back up device saves before running connected tests against an existing installation.
-Unit tests cover duplicate actions, restoring accepted replies, cancellation, reset during generation and diagnostic results.
-
-## Structure
-
-- `game/GameEngine.kt`: immutable state, guarded transitions, event-journal replay, dialogue-provider boundary.
-- `game/FirstShift.kt`: caller profiles, authored narrative directions and reflection questions.
-- `game/DialoguePrompt.kt`: bounded context built from canonical facts and accepted speech.
-- `ai/FirebaseNpcDialogueProvider.kt`: Firebase hybrid generation, actual inference source, offline preparation.
-- `src/debug/.../AppCheckSetup.kt` and `src/release/.../AppCheckSetup.kt`: variant-specific attestation providers.
-- `data/GameSaveStore.kt`: event journal and accepted-dialogue cache in private preferences.
-- `ui/ScamInsuranceApp.kt`: Voyager root Navigator, Desk screen, TabNavigator and the Offline route.
-- `ui/GameComponents.kt`: stateless game UI and previews.
-- `ui/OfflineDiagnosticsScreen.kt`: stateless offline diagnostics UI.
-- `presentation/GameViewModel.kt`: game StateFlow, journal commands, saved replies and generation in viewModelScope.
-- `presentation/OfflineDiagnosticsViewModel.kt`: status checks, downloads, local tests and cancellation.
-- `di/AppModule.kt`: Koin definitions for stores, providers and AndroidX ViewModels.
-
-The hackathon eligibility of the game's thematic framing should be confirmed with the organisers before submission.
+- [Firebase Android hybrid inference](https://firebase.google.com/docs/ai-logic/hybrid/android/get-started)
+- [Firebase Web hybrid inference](https://firebase.google.com/docs/ai-logic/hybrid/web/get-started)
+- [Firebase Apple hybrid inference](https://firebase.google.com/docs/ai-logic/hybrid/ios/get-started)
+- [Compose Multiplatform ViewModels](https://kotlinlang.org/docs/multiplatform/compose-viewmodel.html)
