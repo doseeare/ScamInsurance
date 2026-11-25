@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="Theme.ScamInsurance" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#131914</item>
+        <item name="android:colorAccent">#E9BE73</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
