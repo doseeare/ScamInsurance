@@ -57,7 +57,7 @@
       model.initializeDeviceModel().catch(() => {});
     } else await model.initializeDeviceModel();
     const result = await model.generateContent(input.prompt);
-    const source = result.response.inferenceSource;
+    const source = String(result.response.inferenceSource ?? "").toUpperCase();
     if (localOnly && source !== "ON_DEVICE") throw new Error("Firebase did not confirm local execution.");
     return { text: result.response.text(), source, modelName: source === "ON_DEVICE" ? "Chrome Gemini Nano" : "gemini-3.5-flash-lite" };
   }
