@@ -7,7 +7,7 @@ import FirebaseAILogic
 final class FirebaseAiBridge: NativeAiBridge {
     private var tasks: [String: Task<Void, Never>] = [:]
 
-    func request(requestJson: String, completion: @escaping (String) -> KotlinUnit) -> String {
+    func request(requestJson: String, completion: @escaping (String) -> Void) -> String {
         let id = UUID().uuidString
         tasks[id] = Task { @MainActor in
             defer { tasks.removeValue(forKey: id) }
@@ -16,11 +16,11 @@ final class FirebaseAiBridge: NativeAiBridge {
                 let result = try await perform(input)
                 guard !Task.isCancelled else { return }
                 let data = try JSONSerialization.data(withJSONObject: result)
-                _ = completion(String(decoding: data, as: UTF8.self))
+                completion(String(decoding: data, as: UTF8.self))
             } catch {
                 guard !Task.isCancelled else { return }
                 let data = try? JSONSerialization.data(withJSONObject: ["error": "Firebase AI request failed. Check Firebase configuration and device model availability."])
-                _ = completion(data.map { String(decoding: $0, as: UTF8.self) } ?? "{}")
+                completion(data.map { String(decoding: $0, as: UTF8.self) } ?? "{}")
             }
         }
         return id
