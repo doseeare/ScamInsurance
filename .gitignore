@@ -21,6 +21,7 @@ local.properties
 node_modules/
 **/xcuserdata/
 /iosApp/iosApp/GoogleService-Info.plist
+/iosApp/Configuration/Local.xcconfig
 /webApp/src/webMain/resources/firebase-config.js
 
 xcuserdata/

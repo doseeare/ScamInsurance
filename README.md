@@ -105,7 +105,8 @@ when Firebase is configured, or use explicitly labelled authored replies when AI
 ### iOS
 
 Open `iosApp/iosApp.xcodeproj` in Xcode. SPM resolves FirebaseAILogic, FirebaseCore and FirebaseAppCheck.
-Set your signing team in `iosApp/Configuration/Config.xcconfig`, select an iPhone or Apple Silicon simulator,
+For a physical iPhone, create the ignored `iosApp/Configuration/Local.xcconfig` containing `TEAM_ID=YOUR_APPLE_TEAM_ID`.
+Select an iPhone or Apple Silicon simulator,
 and run the `iosApp` scheme. Xcode builds and embeds the `Shared` Kotlin framework automatically.
 
 Register the iOS app with bundle ID `kg.doseeare.si` in Firebase project `scam-insurance-game`.
@@ -147,9 +148,23 @@ consumes a small JSON callback bridge, with cancellation and stale-response prot
 
 ### iOS configuration
 
-Add the iOS plist above. Debug builds use the App Check debug provider; register that installation's
-console token in Firebase. Release builds use App Attest. Apple Intelligence downloads and availability
-are managed by iOS, not by the app.
+Add the iOS plist above. The shared `iosApp` scheme launches Debug builds with the App Check debug
+provider. After the first AI request, copy the **iOS installation's** `App Check debug token` from the
+Xcode console into Firebase Console → App Check → the **Apple app** → Manage debug tokens. The Web
+app's registered token does not register an iOS installation.
+
+Release builds use App Attest with the required `production` environment entitlement. Register the
+Apple app with the App Attest provider in Firebase App Check before distributing a Release build;
+the Apple Developer app identifier and provisioning profile must support the App Attest capability.
+Debug builds do not require that entitlement. Apple Intelligence downloads and availability are managed
+by iOS, not by the app.
+
+With full Xcode 26+ installed, an unsigned Apple Silicon simulator build can be verified with:
+
+```bash
+xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug \
+  -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+```
 
 The opening lines and educational reports are authored. Later NPC replies attempt AI generation.
 SDK integration and successful builds do not prove that project-side API setup, App Check or local model
