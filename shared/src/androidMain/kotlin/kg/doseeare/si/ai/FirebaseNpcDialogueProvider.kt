@@ -28,6 +28,16 @@ class FirebaseNpcDialogueProvider : AiTextGenerator, OfflineModelDiagnostics {
     private val hybridModels by lazy { LocalModelVariant.entries.associateWith { createModel(it, InferenceMode.PREFER_ON_DEVICE) } }
     private val localModels by lazy { LocalModelVariant.entries.associateWith { createModel(it, InferenceMode.ONLY_ON_DEVICE) } }
     private var inspected: List<LocalModelInfo>? = null
+    private val judgeModel by lazy {
+        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                maxOutputTokens = 768
+                responseMimeType = "application/json"
+                responseSchema = Schema.obj(mapOf("score" to Schema.integer(), "feedback" to Schema.string()))
+            },
+        )
+    }
     private val cloudModel by lazy {
         Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
             modelName = "gemini-3.5-flash-lite",
@@ -90,6 +100,10 @@ class FirebaseNpcDialogueProvider : AiTextGenerator, OfflineModelDiagnostics {
     override suspend fun inspectModels(): List<LocalModelInfo> = operation.withLock { inspectAll() }
 
     override suspend fun generate(prompt: String, mode: GenerationMode): AiTextResult = operation.withLock {
+        if (mode == GenerationMode.JUDGE) {
+            val response = withTimeout(55_000) { judgeModel.generateContent(prompt) }
+            return@withLock AiTextResult(response.text.orEmpty(), firebaseInferenceSource(response.inferenceSource), "gemini-3.5-flash-lite")
+        }
         if (mode == GenerationMode.CLOUD_ONLY) {
             val response = withTimeout(55_000) { cloudModel.generateContent(prompt) }
             return@withLock AiTextResult(response.text.orEmpty(), firebaseInferenceSource(response.inferenceSource), "gemini-3.5-flash-lite")

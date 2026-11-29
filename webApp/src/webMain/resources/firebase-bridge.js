@@ -31,17 +31,19 @@
           id: aiSdk.Schema.string(), text: aiSdk.Schema.string(), score: aiSdk.Schema.integer()
         } }) })
       } });
-      const create = (mode, structured = false) => aiSdk.getGenerativeModel(ai, {
+      const judgeSchema = aiSdk.Schema.object({ properties: { score: aiSdk.Schema.integer(), feedback: aiSdk.Schema.string() } });
+      const create = (mode, structured = false, judge = false) => aiSdk.getGenerativeModel(ai, {
         mode,
         inCloudParams: { model: "gemini-3.5-flash-lite", generationConfig: {
-          maxOutputTokens: 768, ...(structured ? { responseMimeType: "application/json", responseSchema: schema } : {})
+          maxOutputTokens: 768,
+          ...(structured ? { responseMimeType: "application/json", responseSchema: judge ? judgeSchema : schema } : {})
         } },
         onDeviceParams: { createOptions: {
           expectedInputs: [{ type: "text", languages: ["en"] }],
           expectedOutputs: [{ type: "text", languages: ["en"] }]
         } }
       });
-      return { hybrid: create(aiSdk.InferenceMode.PREFER_ON_DEVICE), local: create(aiSdk.InferenceMode.ONLY_ON_DEVICE), cloud: create(aiSdk.InferenceMode.ONLY_IN_CLOUD, true) };
+      return { hybrid: create(aiSdk.InferenceMode.PREFER_ON_DEVICE), local: create(aiSdk.InferenceMode.ONLY_ON_DEVICE), cloud: create(aiSdk.InferenceMode.ONLY_IN_CLOUD, true), judge: create(aiSdk.InferenceMode.ONLY_IN_CLOUD, true, true) };
     })().catch(error => { sdkPromise = undefined; throw error; });
     return sdkPromise;
   }
@@ -57,13 +59,13 @@
     }
     const models = await sdk();
     const localOnly = input.operation === "test" || input.operation === "download";
-    const model = localOnly ? models.local : input.mode === "CLOUD_ONLY" ? models.cloud : models.hybrid;
+    const model = localOnly ? models.local : input.mode === "JUDGE" ? models.judge : input.mode === "CLOUD_ONLY" ? models.cloud : models.hybrid;
     // Called directly from the shared UI action, preserving Chrome's user activation requirement.
     if (input.operation === "download") {
       await model.initializeDeviceModel();
       return {};
     }
-    if (!localOnly && input.mode !== "CLOUD_ONLY") {
+    if (!localOnly && !["CLOUD_ONLY", "JUDGE"].includes(input.mode)) {
       // Warm in the background; Firebase may use cloud while the local model downloads.
       model.initializeDeviceModel().catch(() => {});
     } else if (localOnly) await model.initializeDeviceModel();

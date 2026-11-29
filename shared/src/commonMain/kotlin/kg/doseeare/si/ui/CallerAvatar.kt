@@ -2,18 +2,78 @@ package kg.doseeare.si.ui
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
 import kg.doseeare.si.game.*
 
 private val Skins = listOf(0xFFFFDDC4, 0xFFECC19B, 0xFFD49B74, 0xFFB87955, 0xFF925E43, 0xFF684633).map { Color(it) }
 private val Shirts = listOf(0xFF5169A8, 0xFF3A8273, 0xFFAA6274, 0xFF9A6E35, 0xFF785AA0, 0xFF427B95).map { Color(it) }
 private val Hairs = listOf(0xFF28252B, 0xFF644232, 0xFFD4AC66, 0xFFB4B6BE, 0xFF9E5035).map { Color(it) }
 private val Backdrops = listOf(0xFFDFE7F5, 0xFFD9EBE4, 0xFFF1E0E8, 0xFFE8E1F2).map { Color(it) }
+
+/** The portrait sits inside the display; the webcam light belongs to the physical bezel. */
+@Composable
+internal fun LaptopCaller(spec: AvatarSpec, reaction: Reaction, modifier: Modifier = Modifier) {
+    val motion = rememberInfiniteTransition(label = "Webcam indicator")
+    val recordingLight by motion.animateFloat(
+        initialValue = .12f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(700, easing = LinearEasing), RepeatMode.Reverse),
+        label = "Red webcam pulse",
+    )
+    val metal = MaterialTheme.colorScheme.outlineVariant
+    val edge = MaterialTheme.colorScheme.outline
+    BoxWithConstraints(modifier.aspectRatio(1.18f)) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val bezel = Color(0xFF23262E)
+            // Display lid, thick enough at the top to keep the camera clear of the picture.
+            drawRoundRect(Color.Black.copy(alpha = .14f), Offset(w * .075f, h * .035f), Size(w * .85f, h * .75f), CornerRadius(w * .035f))
+            drawRoundRect(edge, Offset(w * .065f, h * .02f), Size(w * .87f, h * .75f), CornerRadius(w * .035f))
+            drawRoundRect(bezel, Offset(w * .075f, h * .03f), Size(w * .85f, h * .73f), CornerRadius(w * .028f))
+            val camera = Offset(w * .50f, h * .066f)
+            drawCircle(Color(0xFF101218), w * .015f, camera)
+            drawCircle(Color(0xFF46576B), w * .007f, camera)
+            drawCircle(Color.White.copy(alpha = .55f), w * .0023f, camera + Offset(-w * .002f, -w * .002f))
+            val led = Offset(w * .55f, camera.y)
+            drawCircle(Color(0xFFFF3939).copy(alpha = recordingLight * .18f), w * .021f, led)
+            drawCircle(Color(0xFFFF3939).copy(alpha = recordingLight), w * .0075f, led)
+            // Hinge and a shallow perspective keyboard deck make the laptop visibly open.
+            drawLine(Color(0xFF393E48), Offset(w * .10f, h * .768f), Offset(w * .90f, h * .768f), h * .014f, StrokeCap.Round)
+            val deck = Path().apply {
+                moveTo(w * .065f, h * .775f); lineTo(w * .935f, h * .775f)
+                lineTo(w * .995f, h * .945f); lineTo(w * .005f, h * .945f); close()
+            }
+            drawPath(deck, Brush.verticalGradient(listOf(metal, edge), startY = h * .77f, endY = h * .98f))
+            repeat(3) { row ->
+                repeat(10) { column ->
+                    drawRoundRect(bezel.copy(alpha = .70f),
+                        Offset(w * (.15f + column * .071f - row * .004f), h * (.798f + row * .027f)),
+                        Size(w * .061f, h * .018f), CornerRadius(w * .004f))
+                }
+            }
+            drawRoundRect(metal.copy(alpha = .85f), Offset(w * .39f, h * .886f), Size(w * .22f, h * .045f), CornerRadius(w * .009f))
+            drawLine(edge, Offset(w * .015f, h * .951f), Offset(w * .985f, h * .951f), h * .016f, StrokeCap.Round)
+            drawLine(bezel.copy(alpha = .55f), Offset(w * .435f, h * .948f), Offset(w * .565f, h * .948f), h * .008f, StrokeCap.Round)
+        }
+        Box(Modifier.offset(x = maxWidth * .095f, y = maxHeight * .105f)
+            .width(maxWidth * .81f).height(maxHeight * .62f)
+            .clip(RoundedCornerShape(6.dp)).background(Backdrops[spec.backdrop])) {
+            CallerAvatar(spec, reaction, Modifier.fillMaxHeight().aspectRatio(1f).align(Alignment.Center))
+        }
+    }
+}
 
 /** Pure vector parts, stable appearance; expressions and motion never change the saved seed. */
 @Composable

@@ -23,6 +23,7 @@ fun initIosApp(bridge: NativeAiBridge) {
         }) }
         single { BridgeNpcDialogueProvider(bridge) }
         single<NpcDialogueProvider> { get<BridgeNpcDialogueProvider>() }
+        single<ReplyEvaluator> { get<BridgeNpcDialogueProvider>() }
         single<OfflineModelDiagnostics> { get<BridgeNpcDialogueProvider>() }
     })
 }

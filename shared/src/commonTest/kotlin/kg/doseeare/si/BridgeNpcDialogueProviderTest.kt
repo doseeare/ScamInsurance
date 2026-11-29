@@ -51,4 +51,11 @@ class BridgeNpcDialogueProviderTest {
         bridge.answer("The sky is blue.", "IN_CLOUD")
         assertTrue(result.await().isFailure)
     }
+    @Test fun customReplyUsesTheIndependentJudgeBridgeMode() = runTest {
+        val bridge = Bridge(); val provider = BridgeNpcDialogueProvider(bridge)
+        val response = async { provider.evaluate(acceptFixture(freshCall()), "Your garden deserves protection.") }; runCurrent()
+        assertEquals("JUDGE", Json.parseToJsonElement(bridge.input).jsonObject.getValue("mode").jsonPrimitive.content)
+        bridge.answer("""{"score":3,"feedback":"Your reply addresses the concern."}""", "IN_CLOUD")
+        assertEquals(3, response.await().score)
+    }
 }

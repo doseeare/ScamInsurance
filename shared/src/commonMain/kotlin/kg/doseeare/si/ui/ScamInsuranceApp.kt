@@ -20,7 +20,7 @@ private class CallScreen : Screen {
         val ui by vm.state.collectAsStateWithLifecycle()
         LaunchedEffect(vm) { vm.resume() }
         CallContent(ui, vm::newCall, vm::choose, vm::retry, vm::cancelGeneration, vm::hangUp, vm::requestRestart,
-            openDiagnostics = { navigator.push(OfflineScreen()) })
+            openDiagnostics = { navigator.push(OfflineScreen()) }, sendMessage = vm::sendMessage)
         if (ui.confirmRestart || ui.incompatibleSave) AlertDialog(
             onDismissRequest = { if (!ui.incompatibleSave) vm.dismissRestart() },
             title = { Text(if (ui.incompatibleSave) "Start a new AI call?" else "Start a new call?") },

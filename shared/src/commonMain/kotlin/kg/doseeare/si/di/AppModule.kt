@@ -10,7 +10,7 @@ import org.koin.dsl.KoinAppDeclaration
 import org.koin.dsl.module
 
 val appModule = module {
-    viewModel { GameViewModel(get(), get()) }
+    viewModel { GameViewModel(get(), get(), get()) }
     viewModel { OfflineDiagnosticsViewModel(get()) }
 }
 

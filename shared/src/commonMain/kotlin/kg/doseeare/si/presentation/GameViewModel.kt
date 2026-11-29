@@ -10,13 +10,24 @@ import kotlinx.coroutines.flow.update
 import kotlin.random.Random
 
 data class GameUiState(val game: GameState? = null, val generating: Boolean = false, val confirmRestart: Boolean = false, val incompatibleSave: Boolean = false, val error: String? = null)
-class GameViewModel(private val saves: GameSessionStore, private val dialogue: NpcDialogueProvider) : ViewModel() {
+class GameViewModel(private val saves: GameSessionStore, private val dialogue: NpcDialogueProvider, private val evaluator: ReplyEvaluator) : ViewModel() {
     private val restored = runCatching { saves.load() }.getOrElse { SessionLoad(incompatible = true) }
     private val mutableState = MutableStateFlow(GameUiState(restored.session, incompatibleSave = restored.incompatible))
     val state = mutableState.asStateFlow()
     private var generation: Job? = null
     private var revision = 0
-    fun resume() { if (!mutableState.value.generating) generatePending() }
+    fun resume() {
+        val ui = mutableState.value
+        if (ui.generating) return
+        val game = ui.game
+        if (game?.pendingEvaluation != null) { evaluatePending(); return }
+        if (game?.phase == CallPhase.CHOOSING && runCatching {
+            DialogueRoles.validate(DialogueContent(game.history.last().npcText, game.choices))
+        }.isFailure) {
+            if (!persist(GameEngine.refreshCurrentDialogue(game, newGameId()))) return
+        }
+        generatePending()
+    }
     fun retry() = resume()
     fun requestRestart() { mutableState.update { it.copy(confirmRestart = true) } }
     fun dismissRestart() { mutableState.update { it.copy(confirmRestart = false) } }
@@ -32,6 +43,16 @@ class GameViewModel(private val saves: GameSessionStore, private val dialogue: N
         if (ui.generating) return
         val updated = GameEngine.choose(game, turnId, choiceId, newGameId())
         if (updated != game && persist(updated)) generatePending()
+    }
+    fun sendMessage(turnId: String, text: String) {
+        val ui = mutableState.value
+        val game = ui.game ?: return
+        if (ui.generating) return
+        val updated = try { GameEngine.submitCustom(game, turnId, text, newGameId()) }
+        catch (invalid: IllegalArgumentException) {
+            mutableState.update { it.copy(error = invalid.message ?: "Check your message and try again.") }; return
+        }
+        if (updated != game && persist(updated)) evaluatePending()
     }
     fun hangUp() {
         val game = mutableState.value.game ?: return
@@ -69,6 +90,28 @@ class GameViewModel(private val saves: GameSessionStore, private val dialogue: N
                 else throw cancelled
             } catch (_: Exception) {
                 if (ticket == revision) mutableState.update { it.copy(generating = false, error = "Could not get a valid AI response. Check your connection or model availability, then retry.") }
+            }
+        }
+    }
+    private fun evaluatePending() {
+        val ui = mutableState.value
+        val snapshot = ui.game ?: return
+        val pending = snapshot.pendingEvaluation ?: return
+        if (ui.generating) return
+        val ticket = ++revision
+        mutableState.update { it.copy(generating = true, error = null) }
+        generation = viewModelScope.launch {
+            try {
+                val evaluated = evaluator.evaluate(snapshot, pending.text)
+                if (ticket != revision || mutableState.value.game?.pendingEvaluation?.id != pending.id) return@launch
+                val current = mutableState.value.game ?: return@launch
+                if (persist(GameEngine.acceptEvaluation(current, pending.id, evaluated, newGameId()))) generatePending()
+            } catch (cancelled: CancellationException) {
+                if (ticket == revision && cancelled is TimeoutCancellationException)
+                    mutableState.update { it.copy(generating = false, error = "The AI judge timed out. Your message is saved; retry when ready.") }
+                else throw cancelled
+            } catch (_: Exception) {
+                if (ticket == revision) mutableState.update { it.copy(generating = false, error = "The AI judge could not evaluate your message. No points were applied. Retry when ready.") }
             }
         }
     }

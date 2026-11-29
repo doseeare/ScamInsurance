@@ -4,7 +4,7 @@ import kotlinx.serialization.json.*
 
 data class DialogueRequest(val state: GameState)
 interface NpcDialogueProvider { suspend fun generate(request: DialogueRequest): GeneratedTurn }
-enum class GenerationMode { HYBRID, CLOUD_ONLY }
+enum class GenerationMode { HYBRID, CLOUD_ONLY, JUDGE }
 data class AiTextResult(val text: String, val source: String, val modelName: String)
 interface AiTextGenerator { suspend fun generate(prompt: String, mode: GenerationMode): AiTextResult }
 
@@ -23,7 +23,7 @@ object DialogueContract {
             val score = choice.jsonObject.getValue("score").jsonPrimitive
             require(!score.isString && score.intOrNull != null) { "Scores must be JSON integers, not strings or decimals" }
         }
-        return json.decodeFromString<DialogueContent>(text.trim()).also { validate(it, terminal) }
+        return json.decodeFromString<DialogueContent>(text.trim()).also { validate(it, terminal); DialogueRoles.validate(it) }
     }
     fun validate(content: DialogueContent, terminal: Boolean) {
         require(content.npcText.isNotBlank() && content.npcText.length <= MAX_NPC_LENGTH && '\n' !in content.npcText) { "npcText must be one short paragraph, 1–360 characters" }
@@ -31,6 +31,7 @@ object DialogueContract {
         require(wordCount(content.npcText) <= 40) { "npcText must contain at most 40 words" }
         if (terminal) { require(content.choices.isEmpty()) { "Finished calls must have choices: []" }; return }
         require(content.choices.size == 3) { "Exactly three choices are required" }
+        require(content.choices.all { it.review == null }) { "NPC choices must not contain a judge review" }
         require(content.choices.map { it.id }.toSet().size == 3 && content.choices.all { it.id.matches(Regex("[a-zA-Z0-9_-]{1,20}")) }) { "Use unique short choice IDs" }
         require(content.choices.all { it.text.isNotBlank() && it.text.length <= MAX_CHOICE_LENGTH && '\n' !in it.text }) { "Choice text must be 1–140 characters" }
         content.choices.forEach { validateFictionalText(it.text) }

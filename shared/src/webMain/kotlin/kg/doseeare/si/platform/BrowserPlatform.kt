@@ -27,6 +27,7 @@ fun initWebApp() {
             override fun cancel(requestId: String) = browserAiCancel(requestId)
         }) }
         single<NpcDialogueProvider> { get<BridgeNpcDialogueProvider>() }
+        single<ReplyEvaluator> { get<BridgeNpcDialogueProvider>() }
         single<OfflineModelDiagnostics> { get<BridgeNpcDialogueProvider>() }
     })
 }

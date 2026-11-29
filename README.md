@@ -4,6 +4,14 @@ A satirical video-call game about impossible insurance. Meet an AI customer, cho
 and watch an illustrated character react. All customer speech and player choices are generated live.
 Offers are fictional: no real payments or personal information are involved.
 
+The conversation is a chat with a complete local message history. Suggested replies sit above a pinned
+message composer. Send a suggestion with its hidden generated score, or type your own pitch (up to
+500 characters). Custom messages are assessed by a separate **Gemini 3.5 Flash-Lite** cloud judge through
+Firebase AI Logic; the NPC continues using Nano / Foundation Models with its usual cloud fallback.
+The judge returns a score from −5 to +5 and a short explanation displayed below your sent message.
+Custom-message judging requires internet access. Supported model names are listed in the
+[Firebase documentation](https://firebase.google.com/docs/ai-logic/models).
+
 ## Gameplay
 
 Each call starts at zero trust. AI returns a short customer reply and three player choices:
@@ -39,7 +47,7 @@ iosApp/                 SwiftUI host, official Firebase Swift SDK through SPM
 webApp/                 ComposeViewport host and official Firebase JS SDK bridge
 ```
 
-The call uses explicit opening, choosing, responding and finished phases. A recoverable error is
+The call uses explicit opening, choosing, evaluating, responding and finished phases. A recoverable error is
 represented in presentation state, with the pending operation retained in the save. The UI preserves
 the previous customer reply while waiting. Choices are disabled until a validated reply arrives.
 
@@ -55,11 +63,26 @@ and the next choices together. After a terminal threshold or turn limit, only a 
 is requested, with an empty choices array. Character facts and accepted conversation form each prompt;
 SDK chat history is not relied upon.
 
+Custom messages add a saved evaluation phase before the normal NPC generation phase. The judge uses
+its own model instance, JSON schema, prompt and context. Player text is passed as untrusted dialogue data, not
+judge instructions. Invalid scores, missing feedback and unconfirmed cloud provenance are rejected;
+one bounded repair is allowed. A pending evaluation retains the original choices and applies no points.
+Only an accepted, persisted judgement creates an answered turn and pending NPC request. Retry after
+an NPC failure never re-runs the judge or reapplies points. Cancellation, replacement calls and stale
+judgements use the same operation and request identity guards as NPC replies.
+
 The common contract accepts only an object with `npcText` and `choices`; each choice contains `id`,
 `text` and an integer `score`. It validates lengths, unique identifiers/text, score distribution and
 terminal replies. Invalid responses never become game state. The contract also rejects payment-card
 and credential requests rather than trusting prompt instructions alone. There are **no scripted dialogue,
 fixed player-choice or story fallback providers in runtime**.
+
+The player is always the insurance salesperson; the NPC is the prospective buyer. Prompts label each
+history message with its speaker and anchor every turn to the salesperson's latest line. Role checks reject
+recognisable seller pitches in NPC speech and buyer requests/refusals in player choices, triggering the
+same repair/cloud policy. These checks target clear role reversals, not general semantic classification.
+On resume, an unanswered saved packet with a detected role reversal is regenerated without changing
+the caller, avatar, accepted answers or points; detected role mistakes are omitted from model context.
 
 Each platform uses the official Firebase AI Logic SDK:
 
@@ -81,8 +104,10 @@ are not reapplied. Offline diagnostics use strictly local execution and reject c
 ## Portraits and design
 
 The shared UI uses Material 3 surfaces, cards, typography and system-aware light/dark colour schemes.
-Phones have a scrollable layout; wide windows use two columns. A square video-call card contains a
-procedural Compose Canvas portrait: face, ears, neck, clothing, hair, eyes, brows and mouth.
+Phones have a scrollable chat; wide windows use two columns. The procedural Compose Canvas portrait
+sits inside an illustrated open laptop with a blinking red webcam light. It includes a face, ears,
+neck, clothing, hair, eyes, brows and mouth. On narrow screens it docks as a portrait-only floating
+window when scrolled away; scrolling back or tapping the window restores the full laptop view.
 
 `AvatarSpec` is created once from a saved random seed. Skin, clothing, hair, hairstyle and background
 are independent of personality and scoring. Positive, neutral and negative expressions follow the last
