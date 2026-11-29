@@ -247,3 +247,10 @@ depends on the device's AICore/model configuration.
 - [Apple hybrid inference](https://firebase.google.com/docs/ai-logic/hybrid/ios/get-started)
 - [Web hybrid inference](https://firebase.google.com/docs/ai-logic/hybrid/web/get-started)
 - [Structured output](https://firebase.google.com/docs/ai-logic/generate-structured-output)
+
+## License
+
+Copyright 2026 Dastan Beksultanov.
+
+Licensed under the [Apache License, Version 2.0](LICENSE). Third-party libraries and SDKs retain
+their respective licenses and terms.
