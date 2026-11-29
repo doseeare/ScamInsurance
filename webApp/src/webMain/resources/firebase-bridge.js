@@ -10,7 +10,7 @@
   const requests = new Map();
   let nextId = 0;
   async function sdk() {
-    if (!globalThis.SCAM_FIREBASE_CONFIG?.appId) throw new Error("Web Firebase configuration is missing. Story mode remains available.");
+    if (!globalThis.SCAM_FIREBASE_CONFIG?.appId) throw new Error("Web Firebase configuration is missing. Configure Firebase before starting a call.");
     if (!sdkPromise) sdkPromise = (async () => {
       const base = "https://www.gstatic.com/firebasejs/13.0.0";
       const [appSdk, aiSdk, checkSdk] = await Promise.all([
@@ -26,11 +26,22 @@
         isTokenAutoRefreshEnabled: true
       });
       const ai = aiSdk.getAI(app, { backend: new aiSdk.GoogleAIBackend() });
-      const create = mode => aiSdk.getGenerativeModel(ai, {
+      const schema = aiSdk.Schema.object({ properties: {
+        npcText: aiSdk.Schema.string(), choices: aiSdk.Schema.array({ items: aiSdk.Schema.object({ properties: {
+          id: aiSdk.Schema.string(), text: aiSdk.Schema.string(), score: aiSdk.Schema.integer()
+        } }) })
+      } });
+      const create = (mode, structured = false) => aiSdk.getGenerativeModel(ai, {
         mode,
-        inCloudParams: { model: "gemini-3.5-flash-lite", generationConfig: { maxOutputTokens: 128 } }
+        inCloudParams: { model: "gemini-3.5-flash-lite", generationConfig: {
+          maxOutputTokens: 768, ...(structured ? { responseMimeType: "application/json", responseSchema: schema } : {})
+        } },
+        onDeviceParams: { createOptions: {
+          expectedInputs: [{ type: "text", languages: ["en"] }],
+          expectedOutputs: [{ type: "text", languages: ["en"] }]
+        } }
       });
-      return { hybrid: create(aiSdk.InferenceMode.PREFER_ON_DEVICE), local: create(aiSdk.InferenceMode.ONLY_ON_DEVICE) };
+      return { hybrid: create(aiSdk.InferenceMode.PREFER_ON_DEVICE), local: create(aiSdk.InferenceMode.ONLY_ON_DEVICE), cloud: create(aiSdk.InferenceMode.ONLY_IN_CLOUD, true) };
     })().catch(error => { sdkPromise = undefined; throw error; });
     return sdkPromise;
   }
@@ -46,16 +57,16 @@
     }
     const models = await sdk();
     const localOnly = input.operation === "test" || input.operation === "download";
-    const model = localOnly ? models.local : models.hybrid;
+    const model = localOnly ? models.local : input.mode === "CLOUD_ONLY" ? models.cloud : models.hybrid;
     // Called directly from the shared UI action, preserving Chrome's user activation requirement.
     if (input.operation === "download") {
       await model.initializeDeviceModel();
       return {};
     }
-    if (!localOnly) {
+    if (!localOnly && input.mode !== "CLOUD_ONLY") {
       // Warm in the background; Firebase may use cloud while the local model downloads.
       model.initializeDeviceModel().catch(() => {});
-    } else await model.initializeDeviceModel();
+    } else if (localOnly) await model.initializeDeviceModel();
     const result = await model.generateContent(input.prompt);
     const source = String(result.response.inferenceSource ?? "").toUpperCase();
     if (localOnly && source !== "ON_DEVICE") throw new Error("Firebase did not confirm local execution.");

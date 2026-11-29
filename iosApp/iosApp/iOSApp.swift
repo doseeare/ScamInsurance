@@ -18,7 +18,7 @@ struct iOSApp: App {
         #else
         AppCheck.setAppCheckProviderFactory(ReleaseAppCheckFactory())
         #endif
-        // The shared game remains playable with authored replies before Firebase registration.
+        // The shared UI reports missing configuration without inventing dialogue.
         if Bundle.main.url(forResource: "GoogleService-Info", withExtension: "plist") != nil {
             FirebaseApp.configure()
         }

@@ -3,128 +3,70 @@ package kg.doseeare.si
 import androidx.lifecycle.ViewModelStore
 import kg.doseeare.si.game.*
 import kg.doseeare.si.presentation.GameViewModel
-import kg.doseeare.si.presentation.OfflineDiagnosticsViewModel
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
-import kotlin.test.AfterTest
 import kotlin.test.*
-import kotlin.test.BeforeTest
-import kotlin.test.Test
-
-private class MemorySessionStore : GameSessionStore {
-    var events = emptyList<String>()
-    var lines = emptyMap<String, NpcLine>()
-    override fun loadEvents() = events
-    override fun save(events: List<String>) { this.events = events }
-    override fun loadLines() = lines
-    override fun saveLines(lines: Map<String, NpcLine>) { this.lines = lines }
-    override fun reset() { events = emptyList(); lines = emptyMap() }
-}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val owners = mutableListOf<ViewModelStore>()
-    @BeforeTest fun mainDispatcher() { Dispatchers.setMain(dispatcher) }
-    @AfterTest fun cleanup() { owners.forEach { it.clear() }; Dispatchers.resetMain() }
-    private fun own(vm: androidx.lifecycle.ViewModel) = ViewModelStore().also { it.put("test", vm); owners += it }
-
-    @Test fun `busy game rejects duplicate input and saves a completed reply only once`() = runTest(dispatcher) {
-        val saves = MemorySessionStore()
-        val response = CompletableDeferred<NpcLine>()
-        var calls = 0
-        val provider = object : NpcDialogueProvider {
-            override suspend fun generate(state: GameState, acceptedLines: Map<String, NpcLine>): NpcLine { calls++; return response.await() }
-        }
-        val vm = GameViewModel(saves, provider); own(vm)
-        vm.send("choose:ASK"); vm.send("choose:BE_HONEST")
-        runCurrent()
-        assertEquals(1, calls)
-        assertEquals(1, saves.events.size)
-        assertTrue(vm.state.value.generating)
-        response.complete(NpcLine("A real reply", "ON DEVICE")); advanceUntilIdle()
-        assertEquals("A real reply", saves.lines["0:1"]?.text)
-        assertFalse(vm.state.value.generating)
+    @BeforeTest fun prepare() { Dispatchers.setMain(dispatcher) }
+    @AfterTest fun finish() { owners.forEach { it.clear() }; Dispatchers.resetMain() }
+    private fun own(vm: GameViewModel) = ViewModelStore().also { it.put("game", vm); owners += it }
+    private val success = object : NpcDialogueProvider {
+        override suspend fun generate(request: DialogueRequest) = GeneratedTurn(fixtureContent(request.state.status != CallStatus.ACTIVE), "ON_DEVICE", "test-model")
     }
-
-    @Test fun `restored accepted dialogue is not generated again`() = runTest(dispatcher) {
-        val saves = MemorySessionStore().apply {
-            events = listOf("choose:ASK")
-            lines = mapOf("0:1" to NpcLine("The original words", "ON DEVICE"))
-        }
-        val provider = object : NpcDialogueProvider {
-            override suspend fun generate(state: GameState, acceptedLines: Map<String, NpcLine>): NpcLine = error("Must not regenerate")
-        }
-        val vm = GameViewModel(saves, provider); own(vm); advanceUntilIdle()
-        assertEquals("The original words", vm.state.value.lines["0:1"]?.text)
-        assertFalse(vm.state.value.generating)
+    @Test fun failedRequestAndRetryDoNotApplyPointsTwice() = runTest(dispatcher) {
+        val saves = MemorySessionStore(acceptFixture(freshCall())); var fail = true
+        val vm = GameViewModel(saves, object : NpcDialogueProvider {
+            override suspend fun generate(request: DialogueRequest): GeneratedTurn { if (fail) error("no model"); return success.generate(request) }
+        }); own(vm)
+        vm.choose("call-one:0", "a"); advanceUntilIdle()
+        assertEquals(4, saves.saved?.balance); assertEquals(1, saves.saved?.turn)
+        assertNotNull(vm.state.value.error); assertNotNull(saves.saved?.pending)
+        fail = false; vm.retry(); advanceUntilIdle()
+        assertEquals(4, vm.state.value.game?.balance); assertNull(vm.state.value.game?.pending)
+        assertEquals(2, vm.state.value.game?.history?.size)
     }
-
-    @Test fun `reset cancels a pending request and cannot restore the old shift`() = runTest(dispatcher) {
-        val saves = MemorySessionStore()
-        val response = CompletableDeferred<NpcLine>()
-        val provider = object : NpcDialogueProvider {
-            override suspend fun generate(state: GameState, acceptedLines: Map<String, NpcLine>) = response.await()
-        }
-        val vm = GameViewModel(saves, provider); own(vm)
-        vm.send("choose:ASK"); runCurrent(); vm.restart()
-        response.complete(NpcLine("Old shift", "ON DEVICE")); advanceUntilIdle()
-        assertEquals(GameState(), vm.state.value.game)
-        assertTrue(saves.events.isEmpty()); assertTrue(saves.lines.isEmpty())
-        assertFalse(vm.state.value.generating)
+    @Test fun unfinishedRequestRestoresWithoutRepeatingTheChoice() = runTest(dispatcher) {
+        val pending = chooseFixture(acceptFixture(freshCall()), "a")
+        val vm = GameViewModel(MemorySessionStore(pending), success); own(vm)
+        vm.resume(); advanceUntilIdle()
+        assertEquals(4, vm.state.value.game?.balance); assertEquals(1, vm.state.value.game?.turn)
+        assertEquals(CallPhase.CHOOSING, vm.state.value.game?.phase)
     }
-
-    @Test fun `clearing game owner cancels work without persisting a fake fallback`() = runTest(dispatcher) {
-        val saves = MemorySessionStore()
-        val provider = object : NpcDialogueProvider {
-            override suspend fun generate(state: GameState, acceptedLines: Map<String, NpcLine>): NpcLine { CompletableDeferred<Unit>().await(); error("unreachable") }
-        }
-        val vm = GameViewModel(saves, provider); val owner = own(vm)
-        vm.send("choose:ASK"); runCurrent(); owner.clear(); advanceUntilIdle()
-        assertTrue(saves.lines.isEmpty())
-        assertEquals(listOf("choose:ASK"), saves.events)
+    @Test fun lateReplyFromReplacedCallIsIgnoredEvenIfTransportCannotCancel() = runTest(dispatcher) {
+        val deferred = CompletableDeferred<GeneratedTurn>(); var requests = 0
+        val vm = GameViewModel(MemorySessionStore(freshCall()), object : NpcDialogueProvider {
+            override suspend fun generate(request: DialogueRequest): GeneratedTurn {
+                requests++
+                return if (requests == 1) withContext(NonCancellable) { deferred.await() } else success.generate(request)
+            }
+        }); own(vm)
+        vm.resume(); runCurrent(); vm.newCall(); runCurrent()
+        val id = vm.state.value.game?.callId
+        deferred.complete(GeneratedTurn(fixtureContent().copy(npcText = "Stale reply"), "ON_DEVICE", "test")); advanceUntilIdle()
+        assertEquals(id, vm.state.value.game?.callId)
+        assertFalse(vm.state.value.game!!.history.any { it.npcText == "Stale reply" })
     }
-
-    @Test fun `failed AI request preserves playable authored fallback`() = runTest(dispatcher) {
-        val saves = MemorySessionStore()
-        val provider = object : NpcDialogueProvider {
-            override suspend fun generate(state: GameState, acceptedLines: Map<String, NpcLine>): NpcLine = error("No service")
-        }
-        val vm = GameViewModel(saves, provider); own(vm)
-        vm.send("choose:ASK"); advanceUntilIdle()
-        assertEquals("STORY FALLBACK · AI UNAVAILABLE", saves.lines["0:1"]?.source)
-        assertFalse(vm.state.value.generating)
+    @Test fun duplicateTapsAndFailedSaveDoNotChangeBalance() = runTest(dispatcher) {
+        val saves = MemorySessionStore(acceptFixture(freshCall())); val gate = CompletableDeferred<GeneratedTurn>()
+        val vm = GameViewModel(saves, object : NpcDialogueProvider { override suspend fun generate(request: DialogueRequest) = gate.await() }); own(vm)
+        saves.failSave = true; vm.choose("call-one:0", "a")
+        assertEquals(0, vm.state.value.game?.balance)
+        saves.failSave = false; vm.choose("call-one:0", "a"); vm.choose("call-one:0", "b"); runCurrent()
+        assertEquals(4, saves.saved?.balance)
+        gate.complete(success.generate(DialogueRequest(saves.saved!!))); advanceUntilIdle()
+        assertEquals(4, vm.state.value.game?.balance)
     }
-
-    @Test fun `leaving offline screen cancels diagnostics and releases the operation`() = runTest(dispatcher) {
+    @Test fun clearingOwnerCancelsRequestWithoutPersistingInventedReply() = runTest(dispatcher) {
         var cancelled = false
-        val diagnostics = object : OfflineModelDiagnostics {
-            override suspend fun inspectModels(): List<LocalModelInfo> = try { CompletableDeferred<List<LocalModelInfo>>().await() } finally { cancelled = true }
-            override suspend fun downloadModel(variant: LocalModelVariant, progress: (String) -> Unit) = Unit
-            override suspend fun testLocalModel(variant: LocalModelVariant, progress: (String) -> Unit) = LocalTestResult(variant, false)
-        }
-        val vm = OfflineDiagnosticsViewModel(diagnostics); val owner = own(vm)
-        runCurrent(); assertTrue(vm.state.value.busy)
-        owner.clear(); advanceUntilIdle()
-        assertTrue(cancelled)
-    }
-
-    @Test fun `offline operation ignores duplicate taps and keeps verified result after refresh`() = runTest(dispatcher) {
-        var tests = 0
-        val reply = CompletableDeferred<LocalTestResult>()
-        val diagnostics = object : OfflineModelDiagnostics {
-            override suspend fun inspectModels() = listOf(LocalModelInfo(LocalModelVariant.STABLE, LocalModelAvailability.AVAILABLE, "nano-v4-fast"))
-            override suspend fun downloadModel(variant: LocalModelVariant, progress: (String) -> Unit) = Unit
-            override suspend fun testLocalModel(variant: LocalModelVariant, progress: (String) -> Unit): LocalTestResult { tests++; return reply.await() }
-        }
-        val vm = OfflineDiagnosticsViewModel(diagnostics); own(vm); advanceUntilIdle()
-        vm.test(LocalModelVariant.STABLE); vm.test(LocalModelVariant.STABLE); runCurrent()
-        assertEquals(1, tests)
-        reply.complete(LocalTestResult(LocalModelVariant.STABLE, true, "Blue", "ON_DEVICE", "nano-v4-fast")); advanceUntilIdle()
-        vm.refresh(); advanceUntilIdle()
-        assertEquals("ON_DEVICE", vm.state.value.result?.source)
-        assertFalse(vm.state.value.busy)
+        val saves = MemorySessionStore(freshCall())
+        val vm = GameViewModel(saves, object : NpcDialogueProvider {
+            override suspend fun generate(request: DialogueRequest): GeneratedTurn = try { awaitCancellation() } finally { cancelled = true }
+        }); val owner = own(vm)
+        vm.resume(); runCurrent(); owner.clear(); advanceUntilIdle()
+        assertTrue(cancelled); assertTrue(saves.saved!!.history.isEmpty()); assertNotNull(saves.saved?.pending)
     }
 }

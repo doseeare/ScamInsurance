@@ -1,50 +1,54 @@
 package kg.doseeare.si
 
-import kg.doseeare.si.ai.AiBridge
-import kg.doseeare.si.ai.BridgeNpcDialogueProvider
+import kg.doseeare.si.ai.*
 import kg.doseeare.si.game.*
 import kotlinx.coroutines.async
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class BridgeNpcDialogueProviderTest {
     private class Bridge : AiBridge {
         var input = ""
-        var completion: ((String) -> Unit)? = null
-        var cancelled = false
+        lateinit var completion: (String) -> Unit
+        val cancelled = mutableListOf<String>()
         override fun request(requestJson: String, completion: (String) -> Unit): String {
-            input = requestJson; this.completion = completion; return "request-1"
+            input = requestJson; this.completion = completion; return "request-id"
         }
-        override fun cancel(requestId: String) { cancelled = requestId == "request-1" }
+        override fun cancel(requestId: String) { cancelled += requestId }
+        fun answer(text: String, source: String) = completion(buildJsonObject {
+            put("text", text); put("source", source); put("modelName", "test-model")
+        }.toString())
     }
-    @Test fun gameUsesSharedPromptAndPreservesSdkSource() = runTest {
+    @Test fun generatedJsonCrossesBridgeAndIsValidated() = runTest {
         val bridge = Bridge(); val provider = BridgeNpcDialogueProvider(bridge)
-        val state = GameEngine.choose(GameState(), Approach.ASK)
-        val request = async { provider.generate(state, emptyMap()) }; runCurrent()
-        val input = Json.parseToJsonElement(bridge.input).jsonObject
-        assertEquals("generate", input.getValue("operation").jsonPrimitive.content)
-        assertEquals(DialoguePrompt.build(state, emptyMap()), input.getValue("prompt").jsonPrimitive.content)
-        bridge.completion!!("""{"text":"An answer","source":"ON_DEVICE"}""")
-        assertEquals(NpcLine("An answer", "ON_DEVICE"), request.await())
+        val response = async { provider.generate(DialogueRequest(freshCall())) }; runCurrent()
+        assertEquals("HYBRID", Json.parseToJsonElement(bridge.input).jsonObject.getValue("mode").jsonPrimitive.content)
+        bridge.answer(DialogueContract.json.encodeToString(fixtureContent()), "ON_DEVICE")
+        assertEquals(fixtureContent(), response.await().content)
     }
-    @Test fun localTestCannotPassWithCloudResponse() = runTest {
+    @Test fun transportFailureRequestsCloudExplicitly() = runTest {
         val bridge = Bridge(); val provider = BridgeNpcDialogueProvider(bridge)
-        val request = async {
-            assertFailsWith<IllegalStateException> { provider.testLocalModel(LocalModelVariant.STABLE) {} }
-        }; runCurrent()
-        bridge.completion!!("""{"text":"Blue","source":"IN_CLOUD"}""")
-        request.await()
+        val response = async { provider.generate(DialogueRequest(freshCall())) }; runCurrent()
+        bridge.completion("{\"error\":\"unavailable\"}"); runCurrent()
+        assertEquals("CLOUD_ONLY", Json.parseToJsonElement(bridge.input).jsonObject.getValue("mode").jsonPrimitive.content)
+        bridge.answer(DialogueContract.json.encodeToString(fixtureContent()), "IN_CLOUD")
+        assertEquals("IN_CLOUD", response.await().source)
     }
-    @Test fun cancellationReachesPlatformAndLateCallbacksAreIgnored() = runTest {
+    @Test fun cancellationReachesPlatformAndLateCallbackIsIgnored() = runTest {
         val bridge = Bridge(); val provider = BridgeNpcDialogueProvider(bridge)
-        val request = async { provider.inspectModels() }; runCurrent()
-        request.cancel(); runCurrent()
-        assertTrue(bridge.cancelled)
-        bridge.completion!!("""{"availability":"AVAILABLE"}""")
-        assertTrue(request.isCancelled)
+        val response = async { provider.testLocalModel(LocalModelVariant.STABLE) {} }; runCurrent()
+        response.cancel(); runCurrent()
+        assertEquals(listOf("request-id"), bridge.cancelled)
+        bridge.answer("Late reply", "ON_DEVICE"); runCurrent()
+        assertTrue(response.isCancelled)
+    }
+    @Test fun strictLocalDiagnosticRejectsCloud() = runTest {
+        val bridge = Bridge(); val provider = BridgeNpcDialogueProvider(bridge)
+        val result = async { runCatching { provider.testLocalModel(LocalModelVariant.STABLE) {} } }; runCurrent()
+        bridge.answer("The sky is blue.", "IN_CLOUD")
+        assertTrue(result.await().isFailure)
     }
 }

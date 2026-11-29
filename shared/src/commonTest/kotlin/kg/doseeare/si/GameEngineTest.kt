@@ -2,76 +2,59 @@ package kg.doseeare.si
 
 import kg.doseeare.si.game.*
 import kotlin.test.*
-import kotlin.test.Test
 
 class GameEngineTest {
-    @Test fun `a closed call cannot be scored or filed twice`() {
-        val review = GameEngine.hangUp(GameEngine.choose(GameState(), Approach.BE_HONEST))
-        assertEquals(review, GameEngine.hangUp(review))
-        assertEquals(review, GameEngine.choose(review, Approach.BE_HONEST))
-        assertEquals(1, review.records.size)
-        assertEquals(1, review.honestChoices)
+    @Test fun positiveThresholdIncludesOvershoot() {
+        var state = freshCall()
+        repeat(4) { state = chooseFixture(acceptFixture(state), "a") }
+        assertEquals(16, state.balance); assertEquals(CallStatus.SOLD, state.status)
+        assertEquals(state, chooseFixture(state, "a"))
+        state = acceptFixture(state)
+        assertEquals(CallPhase.FINISHED, state.phase); assertTrue(state.choices.isEmpty())
+        GameEngine.validateSaved(state)
     }
-
-    @Test fun `quiz answer is final and cannot be farmed for points`() {
-        val review = GameEngine.hangUp(GameState())
-        val answered = GameEngine.answerQuiz(review, 0)
-        assertEquals(answered, GameEngine.answerQuiz(answered, review.caller.correctOption))
-        assertEquals(0, answered.checksPassed)
-        assertEquals(review, GameEngine.answerQuiz(review, -1))
-        assertEquals(review, GameEngine.nextCall(review))
+    @Test fun negativeThresholdIncludesOvershoot() {
+        var state = freshCall()
+        repeat(4) { state = chooseFixture(acceptFixture(state), "b") }
+        assertEquals(-16, state.balance); assertEquals(CallStatus.EXPOSED, state.status)
     }
-
-    @Test fun `last NPC reply remains visible until player files the call`() {
-        var state = GameState()
-        repeat(3) { state = GameEngine.choose(state, Approach.ASK) }
-        assertTrue(state.conversationFinished)
-        assertEquals(Phase.CALL, state.phase)
-        assertTrue(AuthoredDialogueProvider.line(state).text.contains("theatre"))
-        assertEquals(state, GameEngine.choose(state, Approach.ASK))
+    @Test fun exactThresholdsAndPriorityOverTurnLimit() {
+        assertEquals(CallStatus.SOLD, GameEngine.outcome(15, 12))
+        assertEquals(CallStatus.EXPOSED, GameEngine.outcome(-15, 12))
+        assertEquals(CallStatus.ACTIVE, GameEngine.outcome(14, 11))
     }
-
-    @Test fun `a complete shift ends with three distinct records and bounded score`() {
-        var state = GameState()
-        repeat(3) {
-            repeat(3) { state = GameEngine.choose(state, Approach.BE_HONEST) }
-            state = GameEngine.hangUp(state)
-            state = GameEngine.answerQuiz(state, state.caller.correctOption)
-            state = GameEngine.nextCall(state)
-        }
-        assertEquals(Phase.SHIFT_END, state.phase)
-        assertEquals(listOf(0, 1, 2), state.records.map { it.callerIndex })
-        assertEquals(3, state.checksPassed)
-        assertEquals(9, state.honestChoices)
-        assertEquals(state, GameEngine.nextCall(state))
-        assertEquals(state, GameEngine.hangUp(state))
+    @Test fun twelveNeutralAnswersExpireWithoutExposure() {
+        var state = freshCall()
+        repeat(12) { state = chooseFixture(acceptFixture(state), "c") }
+        assertEquals(0, state.balance); assertEquals(12, state.turn); assertEquals(CallStatus.EXPIRED, state.status)
     }
-
-    @Test fun `restoring a mid-shift journal preserves conversation and review`() {
-        val events = listOf("choose:ASK", "hangup", "quiz:1", "next", "choose:BE_HONEST")
-        val restored = requireNotNull(GameJournal.replay(events))
-        assertEquals(1, restored.callerIndex)
-        assertEquals(listOf(Approach.BE_HONEST), restored.choices)
-        assertEquals(1, restored.checksPassed)
-        assertEquals("Inga Volkova", restored.caller.name)
-        assertTrue(AuthoredDialogueProvider.line(restored).text.contains("Reality"))
+    @Test fun duplicateAndOldTurnClicksDoNotApplyPoints() {
+        val opening = acceptFixture(freshCall())
+        val pending = chooseFixture(opening, "a")
+        assertEquals(pending, GameEngine.choose(pending, opening.choiceTurnId, "a", "duplicate"))
+        val next = acceptFixture(pending)
+        assertEquals(next, GameEngine.choose(next, opening.choiceTurnId, "b", "late-click"))
+        assertEquals(4, next.balance)
     }
-
-    @Test fun `corrupt or impossible saved events cannot create impossible state`() {
-        assertNull(GameJournal.replay(listOf("next")))
-        assertNull(GameJournal.replay(listOf("choose:UNKNOWN")))
-        assertNull(GameJournal.replay(listOf("hangup", "hangup")))
-        assertNull(GameJournal.replay(listOf("hangup", "quiz:900")))
-        assertNull(GameJournal.replay(List(4) { "choose:ASK" }))
+    @Test fun staleRequestAndInvalidChoiceAreIgnored() {
+        val opening = freshCall()
+        assertEquals(opening, GameEngine.accept(opening, "old", GeneratedTurn(fixtureContent(), "ON_DEVICE", "model")))
+        val ready = acceptFixture(opening)
+        assertEquals(ready, chooseFixture(ready, "missing"))
     }
-
-    @Test fun `all authored paths produce a reply at every valid turn`() {
-        for (caller in FirstShift.callers) {
-            assertTrue(caller.correctOption in caller.quizOptions.indices)
-            for (beat in caller.beats) {
-                assertEquals(Approach.entries.toSet(), beat.choices.map { it.approach }.toSet())
-                assertTrue(beat.choices.all { !beat.replies[it.approach].isNullOrBlank() })
-            }
-        }
+    @Test fun hangingUpDuringGenerationHasItsOwnOutcome() {
+        val ended = GameEngine.hangUp(freshCall())
+        assertEquals(CallStatus.ENDED, ended.status); assertNull(ended.pending)
+        GameEngine.validateSaved(ended)
+    }
+    @Test fun corruptBalanceCannotBeRestored() {
+        assertFails { GameEngine.validateSaved(acceptFixture(freshCall()).copy(balance = 15)) }
+    }
+    @Test fun completedSaveRequiresAnAcceptedClosingReply() {
+        var state = freshCall()
+        repeat(4) { state = chooseFixture(acceptFixture(state), "a") }
+        GameEngine.validateSaved(state)
+        assertFails { GameEngine.validateSaved(state.copy(pending = null)) }
+        GameEngine.validateSaved(acceptFixture(state))
     }
 }

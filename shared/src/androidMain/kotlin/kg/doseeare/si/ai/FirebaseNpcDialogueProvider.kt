@@ -13,6 +13,7 @@ import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.Schema
 import kg.doseeare.si.game.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -21,17 +22,30 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 
 @OptIn(PublicPreviewAPI::class)
-class FirebaseNpcDialogueProvider : NpcDialogueProvider, OfflineModelDiagnostics {
+class FirebaseNpcDialogueProvider : AiTextGenerator, OfflineModelDiagnostics {
     private val operation = Mutex()
     private val warmed = mutableSetOf<LocalModelVariant>()
     private val hybridModels by lazy { LocalModelVariant.entries.associateWith { createModel(it, InferenceMode.PREFER_ON_DEVICE) } }
     private val localModels by lazy { LocalModelVariant.entries.associateWith { createModel(it, InferenceMode.ONLY_ON_DEVICE) } }
     private var inspected: List<LocalModelInfo>? = null
+    private val cloudModel by lazy {
+        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                maxOutputTokens = 768
+                responseMimeType = "application/json"
+                responseSchema = Schema.obj(mapOf(
+                    "npcText" to Schema.string(),
+                    "choices" to Schema.array(Schema.obj(mapOf("id" to Schema.string(), "text" to Schema.string(), "score" to Schema.integer()))),
+                ))
+            },
+        )
+    }
 
     private fun createModel(variant: LocalModelVariant, mode: InferenceMode): GenerativeModel =
         Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
             modelName = "gemini-3.5-flash-lite",
-            generationConfig = generationConfig { maxOutputTokens = 128 },
+            generationConfig = generationConfig { maxOutputTokens = 768 },
             onDeviceConfig = OnDeviceConfig(
                 mode = mode,
                 modelOption = when (variant) {
@@ -39,7 +53,7 @@ class FirebaseNpcDialogueProvider : NpcDialogueProvider, OfflineModelDiagnostics
                     LocalModelVariant.PREVIEW -> OnDeviceModelOption.PREVIEW
                     LocalModelVariant.PREVIEW_FAST -> OnDeviceModelOption.PREVIEW_FAST
                 },
-                maxOutputTokens = 128,
+                maxOutputTokens = 768,
             ),
         )
 
@@ -75,7 +89,11 @@ class FirebaseNpcDialogueProvider : NpcDialogueProvider, OfflineModelDiagnostics
 
     override suspend fun inspectModels(): List<LocalModelInfo> = operation.withLock { inspectAll() }
 
-    override suspend fun generate(state: GameState, acceptedLines: Map<String, NpcLine>): NpcLine = operation.withLock {
+    override suspend fun generate(prompt: String, mode: GenerationMode): AiTextResult = operation.withLock {
+        if (mode == GenerationMode.CLOUD_ONLY) {
+            val response = withTimeout(55_000) { cloudModel.generateContent(prompt) }
+            return@withLock AiTextResult(response.text.orEmpty(), response.inferenceSource.toString().uppercase(), "gemini-3.5-flash-lite")
+        }
         val models = inspected ?: inspectAll()
         val variant = LocalModelSelection.readyVariant(models)
         if (variant != null && variant !in warmed) {
@@ -86,10 +104,9 @@ class FirebaseNpcDialogueProvider : NpcDialogueProvider, OfflineModelDiagnostics
             catch (_: Exception) { /* The hybrid request still gets a chance to execute. */ }
         }
         val model = hybridModels.getValue(variant ?: LocalModelVariant.PREVIEW_FAST)
-        val response = model.generateContent(DialoguePrompt.build(state, acceptedLines))
-        val text = response.text?.trim().orEmpty()
-        require(text.isNotBlank() && text.length <= 700) { "NPC response was empty or too long" }
-        NpcLine(text, response.inferenceSource.toString().uppercase())
+        val response = withTimeout(55_000) { model.generateContent(prompt) }
+        AiTextResult(response.text.orEmpty(), response.inferenceSource.toString().uppercase(),
+            if (response.inferenceSource == InferenceSource.ON_DEVICE) models.find { it.variant == variant }?.modelName ?: "Gemini Nano" else "gemini-3.5-flash-lite")
     }
 
     override suspend fun downloadModel(variant: LocalModelVariant, progress: (String) -> Unit) = operation.withLock {

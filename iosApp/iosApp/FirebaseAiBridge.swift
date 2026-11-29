@@ -44,9 +44,21 @@ final class FirebaseAiBridge: NativeAiBridge {
         guard FirebaseApp.app() != nil else { throw BridgeError.notConfigured }
         if operation == "download" { throw BridgeError.enableAppleIntelligence }
         let prompt = input["prompt"] ?? ""
+        if input["mode"] == "CLOUD_ONLY" { return try await cloudReply(prompt) }
         if #available(iOS 26.0, *) { return try await generate(prompt, localOnly: operation == "test") }
         guard operation != "test" else { throw BridgeError.localUnavailable }
-        let model = FirebaseAI.firebaseAI(backend: .googleAI()).generativeModel(modelName: "gemini-3.5-flash-lite")
+        return try await cloudReply(prompt)
+    }
+
+    @MainActor
+    private func cloudReply(_ prompt: String) async throws -> [String: Any] {
+        let schema = Schema.object(properties: [
+            "npcText": .string(),
+            "choices": .array(items: .object(properties: ["id": .string(), "text": .string(), "score": .integer()]))
+        ])
+        let model = FirebaseAI.firebaseAI(backend: .googleAI()).generativeModel(
+            modelName: "gemini-3.5-flash-lite",
+            generationConfig: GenerationConfig(maxOutputTokens: 768, responseMIMEType: "application/json", responseSchema: schema))
         let response = try await model.generateContent(prompt)
         return ["text": response.text ?? "", "source": "IN_CLOUD", "modelName": "gemini-3.5-flash-lite"]
     }
@@ -58,11 +70,11 @@ final class FirebaseAiBridge: NativeAiBridge {
         let system = FirebaseAI.SystemLanguageModel.default
         // Each bounded game prompt is single-turn; never reuse a session's chat history.
         if localOnly {
-            let response = try await ai.generativeModelSession(model: system).respond(to: prompt)
+            let response = try await ai.generativeModelSession(model: system).respond(to: prompt, options: FirebaseAI.GenerationOptions(maximumResponseTokens: 768))
             return try encode(text: response.content, modelName: response.rawResponse.modelVersion, localOnly: true)
         }
         let cloud = ai.geminiModel(name: "gemini-3.5-flash-lite")
-        let response = try await ai.generativeModelSession(model: .hybridModel(primary: system, secondary: cloud)).respond(to: prompt)
+        let response = try await ai.generativeModelSession(model: .hybridModel(primary: system, secondary: cloud)).respond(to: prompt, options: FirebaseAI.GenerationOptions(maximumResponseTokens: 768))
         return try encode(text: response.content, modelName: response.rawResponse.modelVersion, localOnly: false)
     }
 
