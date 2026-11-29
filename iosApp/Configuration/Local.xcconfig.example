@@ -1,0 +1,3 @@
+// Copy to Local.xcconfig and enter the Team ID from your Apple Developer account.
+// Local.xcconfig is ignored by Git.
+TEAM_ID=YOUR_10_CHARACTER_TEAM_ID

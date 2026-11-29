@@ -1,0 +1,13 @@
+TEAM_ID=
+
+PRODUCT_NAME=ScamInsurance
+PRODUCT_BUNDLE_IDENTIFIER=kg.doseeare.si
+
+CURRENT_PROJECT_VERSION=1
+MARKETING_VERSION=1.0
+FRAMEWORK_SEARCH_PATHS=$(inherited) $(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
+OTHER_LDFLAGS=$(inherited) -framework Shared
+ENABLE_USER_SCRIPT_SANDBOXING=NO
+
+// Keep this Mac's signing team outside the shared project configuration.
+#include? "Local.xcconfig"
