@@ -147,6 +147,11 @@ App Check debug tokens are specific development credentials, not end-user authen
 
 ## Judge distribution
 
+Play the Web build at [scam-insurance-game.web.app](https://scam-insurance-game.web.app/).
+No sign-in or developer debug token is required. Start a call, choose a reply, then send your own
+message to try the independent AI judge. The player is the salesperson; the illustrated caller is
+the customer. Compatible local models are preferred; cloud AI requires a network connection.
+
 Web is the primary route for judges without platform developer accounts. Configure the production
 Web reCAPTCHA Enterprise key for `scam-insurance-game.web.app` and
 `scam-insurance-game.firebaseapp.com`, register it in App Check, and populate the ignored
@@ -161,6 +166,8 @@ firebase deploy --only hosting --project scam-insurance-game
 `firebase.json` serves the production Wasm bundle, sets its MIME type and revalidates assets on every
 visit. Verify a fresh browser can start a call and receive AI output without a development debug token.
 Public Web access is ready only after deployment and this live check succeed.
+The Compose viewport is mounted inside `#composeApp`, leaving Firebase App Check's reCAPTCHA
+elements outside Compose's DOM cleanup.
 
 For Android, create private release-signing properties using
 `androidApp/release-signing.properties.example`. Keep the keystore and passwords outside the checkout.
@@ -169,6 +176,9 @@ The APK is for direct installation; the AAB is for store upload. A signed APK st
 production App Check provider for cloud AI. Do not distribute debug tokens. An installed debug build
 has a different certificate: installing the release over it will fail; use a separate test device to
 avoid deleting local game data.
+Firebase Hosting on the Spark plan blocks APK distribution; distribute the signed APK separately.
+The Hosting configuration excludes APK/AAB files so adding one to a build directory cannot block
+publishing the Web app. An AAB cannot be installed directly on a judge's phone.
 
 For iOS, see [the distribution guide](iosApp/DISTRIBUTION.md) and
 `iosApp/scripts/prepare-distribution.sh`. An unsigned arm64 archive verifies compilation but cannot be

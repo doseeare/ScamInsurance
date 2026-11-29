@@ -7,8 +7,45 @@
     remove(key) { memory.delete(key); try { localStorage.removeItem(`scam-insurance:${key}`); } catch {} }
   };
   let sdkPromise;
+  let recaptchaPromise;
+  const domReady = document.readyState === "loading"
+    ? new Promise(resolve => document.addEventListener("DOMContentLoaded", resolve, { once: true }))
+    : Promise.resolve();
   const requests = new Map();
   let nextId = 0;
+  function loadEnterpriseRecaptcha() {
+    if (!recaptchaPromise) recaptchaPromise = new Promise((resolve, reject) => {
+      let script;
+      let settled = false;
+      const finish = error => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        if (error) {
+          script?.remove();
+          reject(error);
+        } else resolve();
+      };
+      const timeout = setTimeout(() => finish(new Error("App Check could not connect to reCAPTCHA. Check your connection and retry.")), 20000);
+      const ready = () => {
+        const enterprise = globalThis.grecaptcha?.enterprise;
+        if (!enterprise) return finish(new Error("The reCAPTCHA service did not initialize. Reload and try again."));
+        enterprise.ready(() => finish());
+      };
+      if (globalThis.grecaptcha?.enterprise) ready();
+      else {
+        // Google's official global frontend alternative: https://cloud.google.com/recaptcha/docs/faq#can_i_use_recaptcha_globally
+        // Firebase 13 reuses an existing grecaptcha.enterprise instance with its standard provider.
+        script = document.createElement("script");
+        script.src = "https://www.recaptcha.net/recaptcha/enterprise.js?render=explicit";
+        script.async = true;
+        script.onload = ready;
+        script.onerror = () => finish(new Error("App Check could not load reCAPTCHA. Check your connection and retry."));
+        document.head.appendChild(script);
+      }
+    }).catch(error => { recaptchaPromise = undefined; throw error; });
+    return recaptchaPromise;
+  }
   async function sdk() {
     if (!globalThis.SCAM_FIREBASE_CONFIG?.appId) throw new Error("Web Firebase configuration is missing. Configure Firebase before starting a call.");
     if (!sdkPromise) sdkPromise = (async () => {
@@ -16,11 +53,13 @@
       const [appSdk, aiSdk, checkSdk] = await Promise.all([
         import(`${base}/firebase-app.js`), import(`${base}/firebase-ai.js`), import(`${base}/firebase-app-check.js`)
       ]);
+      await domReady;
       const app = appSdk.initializeApp(globalThis.SCAM_FIREBASE_CONFIG);
       const siteKey = globalThis.SCAM_APPCHECK_SITE_KEY;
       const localhost = ["localhost", "127.0.0.1"].includes(location.hostname);
       if (localhost) globalThis.FIREBASE_APPCHECK_DEBUG_TOKEN ??= true;
       if (!siteKey && !localhost) throw new Error("Configure App Check for this web origin.");
+      if (!localhost) await loadEnterpriseRecaptcha();
       checkSdk.initializeAppCheck(app, {
         provider: new checkSdk.ReCaptchaEnterpriseProvider(siteKey || "debug-localhost"),
         isTokenAutoRefreshEnabled: true

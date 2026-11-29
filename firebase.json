@@ -6,6 +6,8 @@
       "**/.*",
       "**/node_modules/**",
       "**/*.map",
+      "**/*.apk",
+      "**/*.aab",
       "firebase-config.example.js"
     ],
     "headers": [
