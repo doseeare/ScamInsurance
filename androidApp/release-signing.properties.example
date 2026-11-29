@@ -1,0 +1,12 @@
+# Copy this OUTSIDE the repository to ~/.android/scam-insurance/release-signing.properties.
+# Keep both the properties file and keystore private and backed up. Never commit their real values.
+# Override the properties location with the SCAM_SIGNING_PROPERTIES environment variable if needed.
+storeFile=/absolute/path/to/your/private/release.jks
+storePassword=REPLACE_WITH_YOUR_PRIVATE_STORE_PASSWORD
+keyAlias=scaminsurance-release
+keyPassword=REPLACE_WITH_YOUR_PRIVATE_KEY_PASSWORD
+
+# Production App Check: optionally set the public Android reCAPTCHA Enterprise key in
+# the ANDROID_APP_CHECK_RECAPTCHA_SITE_KEY environment variable, or add
+# firebase.appCheck.recaptchaSiteKey=YOUR_ANDROID_SITE_KEY to the ignored root local.properties.
+# If absent, release builds use Play Integrity. Debug builds always use their debug provider.

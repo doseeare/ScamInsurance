@@ -130,8 +130,11 @@ through removed story scripts. Saves are local; cross-device sync is not impleme
 Use Firebase project `scam-insurance-game`, enable AI Logic with the Gemini Developer API provider, and
 keep App Check enforcement enabled. Configuration files and debug tokens must not be committed.
 
-- Android: put `google-services.json` in `androidApp/`. Debug uses the App Check debug provider;
-  Release uses Play Integrity. Register the relevant debug installation or production attestation.
+- Android: put `google-services.json` in `androidApp/`. Debug uses the App Check debug provider.
+  Release uses reCAPTCHA Enterprise when `ANDROID_APP_CHECK_RECAPTCHA_SITE_KEY` or the ignored
+  `local.properties` value `firebase.appCheck.recaptchaSiteKey` is set; otherwise it uses Play Integrity.
+  Register the selected production provider for this Android app in Firebase App Check. The reCAPTCHA
+  key must be Android-type and restricted to `kg.doseeare.si`; a Web key cannot be reused here.
 - iOS: put the matching `GoogleService-Info.plist` in `iosApp/iosApp/`, bundle ID `kg.doseeare.si`.
   Debug uses the App Check debug provider. Register the **iOS installation's** console token on the Apple
   app in Firebase App Check. Release uses App Attest with the production entitlement and requires a
@@ -141,6 +144,36 @@ keep App Check enforcement enabled. Configuration files and debug tokens must no
   `SCAM_APPCHECK_SITE_KEY` and the appropriate reCAPTCHA Enterprise domain configuration.
 
 App Check debug tokens are specific development credentials, not end-user authentication.
+
+## Judge distribution
+
+Web is the primary route for judges without platform developer accounts. Configure the production
+Web reCAPTCHA Enterprise key for `scam-insurance-game.web.app` and
+`scam-insurance-game.firebaseapp.com`, register it in App Check, and populate the ignored
+`firebase-config.js`. Keep App Check enforcement enabled. Build and publish from the repository root:
+
+```sh
+./gradlew :webApp:wasmJsBrowserDistribution
+firebase login
+firebase deploy --only hosting --project scam-insurance-game
+```
+
+`firebase.json` serves the production Wasm bundle, sets its MIME type and revalidates assets on every
+visit. Verify a fresh browser can start a call and receive AI output without a development debug token.
+Public Web access is ready only after deployment and this live check succeed.
+
+For Android, create private release-signing properties using
+`androidApp/release-signing.properties.example`. Keep the keystore and passwords outside the checkout.
+Then run `android build -- :androidApp:assembleRelease :androidApp:bundleRelease :androidApp:lintRelease`.
+The APK is for direct installation; the AAB is for store upload. A signed APK still needs a working
+production App Check provider for cloud AI. Do not distribute debug tokens. An installed debug build
+has a different certificate: installing the release over it will fail; use a separate test device to
+avoid deleting local game data.
+
+For iOS, see [the distribution guide](iosApp/DISTRIBUTION.md) and
+`iosApp/scripts/prepare-distribution.sh`. An unsigned arm64 archive verifies compilation but cannot be
+installed on an iPhone. TestFlight requires paid Apple Developer membership, signing/provisioning,
+App Store Connect setup and review for external testers. A simulator build is simulator-only.
 
 ## Build and run
 
