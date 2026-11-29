@@ -104,7 +104,8 @@ are not reapplied. Offline diagnostics use strictly local execution and reject c
 ## Portraits and design
 
 The shared UI uses Material 3 surfaces, cards, typography and system-aware light/dark colour schemes.
-Phones have a scrollable chat; wide windows use two columns. The procedural Compose Canvas portrait
+Phones have a scrollable chat; wide windows keep the caller fixed in the left column while only the
+chat history scrolls on the right. Suggested replies and message input remain pinned below. The procedural Compose Canvas portrait
 sits inside an illustrated open laptop with a blinking red webcam light. It includes a face, ears,
 neck, clothing, hair, eyes, brows and mouth. On narrow screens it docks as a portrait-only floating
 window when scrolled away; scrolling back or tapping the window restores the full laptop view.

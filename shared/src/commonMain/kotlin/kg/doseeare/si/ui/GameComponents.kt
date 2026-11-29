@@ -72,7 +72,22 @@ internal fun CallContent(
                 derivedStateOf { !wide && game != null && inlineVideoHeight > 0 && scroll.value >= inlineVideoHeight / 2 + videoEdgeInset }
             }
             val inlineAlpha by animateFloatAsState(if (floating) 0f else 1f, tween(180), label = "Inline caller visibility")
-            Column(Modifier.fillMaxSize().testTag("Call scroll").verticalScroll(scroll).padding(horizontal = if (wide) 32.dp else 20.dp, vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (wide && game != null) {
+                val portraitSize = minOf(360.dp, (maxHeight - 196.dp).coerceAtLeast(96.dp) * 1.18f)
+                Row(Modifier.widthIn(max = 1164.dp).fillMaxSize().align(Alignment.TopCenter).padding(horizontal = 32.dp),
+                    horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.Top) {
+                    // This column is outside the chat's scroll container.
+                    Column(Modifier.weight(.9f).testTag("Pinned caller").padding(vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        VideoPanel(game, ui.generating, portraitSize)
+                        OfferCard(game)
+                    }
+                    Column(Modifier.weight(1.1f).fillMaxHeight().testTag("Call scroll").verticalScroll(scroll).padding(top = 16.dp, bottom = 40.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        ConversationPanel(ui, retry, cancel, newCall)
+                    }
+                }
+            } else Column(Modifier.fillMaxSize().testTag("Call scroll").verticalScroll(scroll).padding(horizontal = if (wide) 32.dp else 20.dp, vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (game == null) {
                     Spacer(Modifier.height(24.dp))
                     ElevatedCard(Modifier.widthIn(max = 540.dp).fillMaxWidth()) {
@@ -85,10 +100,7 @@ internal fun CallContent(
                     }
                     ui.error?.let { ErrorCard(it, newCall, "Try again") }
                 } else {
-                    if (wide) Row(Modifier.widthIn(max = 1100.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.Top) {
-                        Column(Modifier.weight(.9f), verticalArrangement = Arrangement.spacedBy(16.dp)) { VideoPanel(game, ui.generating); OfferCard(game) }
-                        Column(Modifier.weight(1.1f), verticalArrangement = Arrangement.spacedBy(16.dp)) { ConversationPanel(ui, retry, cancel, newCall) }
-                    } else Column(Modifier.widthIn(max = 560.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.widthIn(max = 560.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         VideoPanel(game, ui.generating, 300.dp, Modifier.testTag("Inline caller")
                             .onSizeChanged { inlineVideoHeight = it.height }.alpha(inlineAlpha))
                         OfferCard(game)
