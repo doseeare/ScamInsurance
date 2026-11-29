@@ -135,6 +135,18 @@ android build -- :androidApp:connectedDebugAndroidTest
 If needed, invoke Android CLI at `$HOME/Library/Android/sdk/cmdline-tools/latest/bin/android`.
 UI tests use isolated Koin dependencies and test-only AI fixtures. They may reinstall the app.
 
+The opt-in `LiveFirebaseAiTest` checks a real cloud-generated game packet (no fixtures). Register the
+connected Android installation's App Check debug token first, then run:
+
+```sh
+android build -- :androidApp:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=kg.doseeare.si.LiveFirebaseAiTest \
+  -Pandroid.testInstrumentationRunnerArguments.liveFirebase=true
+```
+
+Without `liveFirebase=true` this network-dependent test is skipped. Android maps the SDK's inference
+source constants explicitly; its display strings (`On Device` and `In Cloud`) are not protocol values.
+
 Web, from the repository root:
 
 ```sh

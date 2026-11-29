@@ -92,7 +92,7 @@ class FirebaseNpcDialogueProvider : AiTextGenerator, OfflineModelDiagnostics {
     override suspend fun generate(prompt: String, mode: GenerationMode): AiTextResult = operation.withLock {
         if (mode == GenerationMode.CLOUD_ONLY) {
             val response = withTimeout(55_000) { cloudModel.generateContent(prompt) }
-            return@withLock AiTextResult(response.text.orEmpty(), response.inferenceSource.toString().uppercase(), "gemini-3.5-flash-lite")
+            return@withLock AiTextResult(response.text.orEmpty(), firebaseInferenceSource(response.inferenceSource), "gemini-3.5-flash-lite")
         }
         val models = inspected ?: inspectAll()
         val variant = LocalModelSelection.readyVariant(models)
@@ -105,7 +105,7 @@ class FirebaseNpcDialogueProvider : AiTextGenerator, OfflineModelDiagnostics {
         }
         val model = hybridModels.getValue(variant ?: LocalModelVariant.PREVIEW_FAST)
         val response = withTimeout(55_000) { model.generateContent(prompt) }
-        AiTextResult(response.text.orEmpty(), response.inferenceSource.toString().uppercase(),
+        AiTextResult(response.text.orEmpty(), firebaseInferenceSource(response.inferenceSource),
             if (response.inferenceSource == InferenceSource.ON_DEVICE) models.find { it.variant == variant }?.modelName ?: "Gemini Nano" else "gemini-3.5-flash-lite")
     }
 
@@ -176,4 +176,12 @@ class FirebaseNpcDialogueProvider : AiTextGenerator, OfflineModelDiagnostics {
                 .replace(Regex("https?://\\S+"), "[service URL]")
                 .take(400)
     }
+}
+
+/** SDK toString() returns display labels ("On Device" / "In Cloud"), not wire values. */
+@OptIn(PublicPreviewAPI::class)
+internal fun firebaseInferenceSource(source: InferenceSource): String = when (source) {
+    InferenceSource.ON_DEVICE -> "ON_DEVICE"
+    InferenceSource.IN_CLOUD -> "IN_CLOUD"
+    else -> error("Firebase returned an unrecognised inference source")
 }
